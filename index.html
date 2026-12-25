@@ -60,13 +60,13 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var
 <button id="exp">Xuất WAV</button><button id="clr">Xóa track</button>
 </div></header>
 <div id="tracks"></div>
-<div class="row"><button id="mic">Thu giọng</button><label class="file">Nhập âm thanh<input id="file" type="file" accept="audio/*" hidden></label></div>
+<div class="row"><button id="mic">Thu giọng</button><label><input id="bg" type="checkbox"> Nghe nhạc nền khi thu (cần tai nghe)</label><label class="file">Nhập âm thanh<input id="file" type="file" accept="audio/*" hidden></label></div>
 <div class="row"><label class="file">Làm beat từ video/file<input id="beat" type="file" accept="video/*,audio/*" hidden></label></div>
 <div id="msg" role="status"></div>
 <div class="row" id="mix">Âm lượng <input id="vol" type="range" max="1" step=".05">Vang <input id="rev" type="range" max="1" step=".05"></div>
 <div id="edit"></div>
 <script>
-const VER='1.2';
+const VER='1.4';
 const $=id=>document.getElementById(id),N=32;
 const NOTE=[72,71,69,67,65,64,62,60],NAME=['Đố','Si','La','Sol','Fa','Mi','Rê','Đô'],DR=['Kick','Snare','Hat','Clap'];
 const T=(name,type,c)=>({name,type,c,vol:.7,rev:type=='drum'?0:.2,mute:false,on:[]});
@@ -160,7 +160,7 @@ function clean(x,sr,lv){
  return y
 }
 function tuneUI(ed,t){
- const o=t.fx||{on:true,key:0,minor:0,shift:0};
+ const o=t.fx||{on:false,key:0,minor:0,shift:0};
  const sel_=(label,list,val)=>{const l=el('label',label+' '),s=el('select');list.forEach(([v,n])=>{const p=el('option',n);p.value=v;s.append(p)});s.value=val;l.append(s);return[l,s]};
  const[f,nr]=sel_('Lọc ồn',[[0,'Tắt'],[1,'Nhẹ'],[2,'Mạnh']],o.nr||0);
  const[a,on]=sel_('Autotune',[[1,'Gắt'],[0,'Tắt']],o.on?1:0);
@@ -232,16 +232,17 @@ function render(){keep();
 }
 async function addAudio(blob,name){
  try{init();const buf=await ac.decodeAudioData(await blob.arrayBuffer());
-  audio.push({...T(name,'audio','#e8365d'),buf});sel=all().length-1;render();say('Đã thêm '+name+'. Đã bật tự động lưu.')}
+  let pk=0;const chs=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i));chs.forEach(d=>{for(const v of d)pk=Math.max(pk,Math.abs(v))});if(pk>0){const g=Math.min(8,.9/pk);chs.forEach(d=>{for(let i=0;i<d.length;i++)d[i]*=g})}
+  audio.push({...T(name,'audio','#e8365d'),buf,vol:1,rev:.1});sel=all().length-1;render();say('Đã thêm '+name+'. Đã bật tự động lưu.')}
  catch(e){say('Không đọc được file này. Hãy thử MP3 hoặc WAV.')}
 }
 $('file').onchange=e=>{const f=e.target.files[0];if(f)addAudio(f,'File '+(audio.length+1));e.target.value=''};
 $('mic').onclick=async()=>{
  if(mr&&mr.state=='recording'){mr.stop();return}
- try{const st=await navigator.mediaDevices.getUserMedia({audio:true}),parts=[];mr=new MediaRecorder(st);
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true}}),parts=[];mr=new MediaRecorder(st);
   mr.ondataavailable=e=>parts.push(e.data);
-  mr.onstop=()=>{st.getTracks().forEach(x=>x.stop());$('mic').textContent='Thu giọng';$('mic').className='';addAudio(new Blob(parts),'Giọng '+(audio.length+1))};
-  if(playing)toggle();toggle();mr.start();$('mic').textContent='Dừng thu';$('mic').className='on';say('Đang thu. Đeo tai nghe để mic không lẫn nhạc nền.')}
+  mr.onstop=()=>{if(playing)toggle();st.getTracks().forEach(x=>x.stop());$('mic').textContent='Thu giọng';$('mic').className='';addAudio(new Blob(parts),'Giọng '+(audio.length+1))};
+  if(playing)toggle();if($('bg').checked)toggle();mr.start();$('mic').textContent='Dừng thu';$('mic').className='on';say('Đang thu, hát gần mic.')}
  catch(e){say('Chưa dùng được mic ở đây. Mở trang bằng trình duyệt, hoặc thu bằng app ghi âm rồi bấm Nhập âm thanh.')}
 };
 $('beat').onchange=async e=>{
