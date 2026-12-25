@@ -66,6 +66,7 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var
 <div class="row" id="mix">Âm lượng <input id="vol" type="range" max="1" step=".05">Vang <input id="rev" type="range" max="1" step=".05"></div>
 <div id="edit"></div>
 <script>
+const VER='1.2';
 const $=id=>document.getElementById(id),N=32;
 const NOTE=[72,71,69,67,65,64,62,60],NAME=['Đố','Si','La','Sol','Fa','Mi','Rê','Đô'],DR=['Kick','Snare','Hat','Clap'];
 const T=(name,type,c)=>({name,type,c,vol:.7,rev:type=='drum'?0:.2,mute:false,on:[]});
@@ -108,20 +109,22 @@ function hit(r,t,row,when){
  else{env(.2,.4);osc('square',f,.4)}
 }
 function clip(r,t,when,len){const s=r.c.createBufferSource();s.buffer=t.buf;s.connect(bus(r,t));s.start(when);s.stop(when+len)}
-function at(r,i,when){
+const songLoops=()=>Math.max(1,...audio.filter(t=>t.type=='audio').map(t=>Math.ceil(t.buf.duration/(N*dur())-.05)));
+let loop=0,cur=0;
+function at(r,i,when,k){
  S.tr.forEach(t=>{if(!t.mute)t.on.forEach(k=>{const[a,b]=k.split('-');if(+b==i)hit(r,t,+a,when)})});
- audio.forEach(t=>{if(t.mute)return;if(t.type=='samp')t.on.forEach(k=>{const[a,b]=k.split('-');if(+b==i)hit(r,t,+a,when)});else if(i==0)clip(r,t,when,N*dur())})
+ audio.forEach(t=>{if(t.mute)return;if(t.type=='samp')t.on.forEach(k=>{const[a,b]=k.split('-');if(+b==i)hit(r,t,+a,when)});else if(i==0&&k==0)clip(r,t,when,N*dur()*songLoops())})
 }
 function init(){if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();live=rig(ac)}ac.resume()}
-function tick(){while(next<ac.currentTime+.12){at(live,step,next);queue.push([step,next]);next+=dur();step=(step+1)%N}}
+function tick(){while(next<ac.currentTime+.12){at(live,step,next,loop);queue.push([step,next,loop]);next+=dur();step=(step+1)%N;if(!step)loop=(loop+1)%songLoops()}}
 let srcStop=[];
 function toggle(){
  init();playing=!playing;$('play').textContent=playing?'Dừng':'Phát';$('play').className=playing?'on':'';
- if(playing){live=rig(ac);step=0;queue=[];next=ac.currentTime+.05;timer=setInterval(tick,25);requestAnimationFrame(draw)}
+ if(playing){live=rig(ac);step=0;loop=0;cur=0;queue=[];next=ac.currentTime+.05;timer=setInterval(tick,25);requestAnimationFrame(draw)}
  else{clearInterval(timer);live.out.disconnect();live=rig(ac);mark(-1)}
 }
-function mark(i){shown=i;const p=Math.max(i,0);$('pos').textContent=(p/16+1|0)+'.'+((p%16)/4+1|0);document.querySelectorAll('.c').forEach(e=>e.classList.toggle('now',+e.dataset.s==i));document.querySelectorAll('.head').forEach(e=>e.style.left=Math.max(i,0)/N*100+'%')}
-function draw(){if(!playing)return;while(queue[0]&&queue[0][1]<=ac.currentTime)mark(queue.shift()[0]);requestAnimationFrame(draw)}
+function mark(i){shown=i;if(i<0)cur=0;const p=cur*N+Math.max(i,0);$('pos').textContent=(p/16+1|0)+'.'+((p%16)/4+1|0);document.querySelectorAll('.c').forEach(e=>e.classList.toggle('now',+e.dataset.s==i));document.querySelectorAll('.head').forEach(e=>e.style.left=(e.dataset.long?p/(N*songLoops()):Math.max(i,0)/N)*100+'%')}
+function draw(){if(!playing)return;while(queue[0]&&queue[0][1]<=ac.currentTime){const q=queue.shift();cur=q[2];mark(q[0])}requestAnimationFrame(draw)}
 function el(tag,text,cls,fn){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;if(fn)e.onclick=fn;return e}
 function tune(x,sr,on,key,minor,shift){
  const H=512,lo=sr/800|0,hi=sr/70|0,info=[],sc=minor?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11];
@@ -147,18 +150,28 @@ function tune(x,sr,on,key,minor,shift){
  for(let i=0;i<y.length;i++)if(w[i]>.3)y[i]/=w[i];
  return y
 }
+function clean(x,sr,lv){
+ if(!lv)return x;
+ const y=Float32Array.from(x),a=1/(1+2*Math.PI*(lv>1?120:80)/sr);
+ for(let k=0;k<2;k++){let px=0,py=0;for(let i=0;i<y.length;i++){const v=y[i];py=a*(py+v-px);px=v;y[i]=py}}
+ const H=512,en=[];for(let p=0;p<y.length;p+=H){let s=0;for(let i=p;i<p+H;i++)s+=(y[i]||0)**2;en.push(Math.sqrt(s/H))}
+ const s=[...en].sort((m,n)=>m-n),th=Math.min(s[s.length*.1|0]*(lv>1?4:2),s[s.length*.95|0]*.25),low=lv>1?.05:.3;
+ let g=1;for(let i=0;i<y.length;i++){const want=en[i/H|0]<th?low:1;g+=(want-g)*(want>g?.01:.0008);y[i]*=g}
+ return y
+}
 function tuneUI(ed,t){
  const o=t.fx||{on:true,key:0,minor:0,shift:0};
  const sel_=(label,list,val)=>{const l=el('label',label+' '),s=el('select');list.forEach(([v,n])=>{const p=el('option',n);p.value=v;s.append(p)});s.value=val;l.append(s);return[l,s]};
+ const[f,nr]=sel_('Lọc ồn',[[0,'Tắt'],[1,'Nhẹ'],[2,'Mạnh']],o.nr||0);
  const[a,on]=sel_('Autotune',[[1,'Gắt'],[0,'Tắt']],o.on?1:0);
  const[b,key]=sel_('Tông',['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map((n,i)=>[i,n]),o.key);
  const[c,mi]=sel_('Giọng',[[0,'Trưởng'],[1,'Thứ']],o.minor);
  const[d,sh]=sel_('Nâng cao độ',[-5,0,3,5,7,9,12].map(n=>[n,(n>0?'+':'')+n+' nửa cung']),o.shift);
- const go=el('button','Áp dụng tune','on',()=>{say('Đang chỉnh giọng...');setTimeout(()=>{
-  t.raw=t.raw||t.buf;t.fx={on:+on.value,key:+key.value,minor:+mi.value,shift:+sh.value};
-  const r=t.raw,x=r.getChannelData(0),y=tune(x,r.sampleRate,t.fx.on,t.fx.key,t.fx.minor,t.fx.shift),buf=ac.createBuffer(1,y.length,r.sampleRate);
+ const go=el('button','Áp dụng','on',()=>{say('Đang chỉnh giọng...');setTimeout(()=>{
+  t.raw=t.raw||t.buf;t.fx={on:+on.value,key:+key.value,minor:+mi.value,shift:+sh.value,nr:+nr.value};
+  const r=t.raw,x=clean(r.getChannelData(0),r.sampleRate,t.fx.nr),y=t.fx.on||t.fx.shift?tune(x,r.sampleRate,t.fx.on,t.fx.key,t.fx.minor,t.fx.shift):x,buf=ac.createBuffer(1,y.length,r.sampleRate);
   buf.getChannelData(0).set(y);t.buf=buf;say('Đã chỉnh. Bấm Phát để nghe.');render()},50)});
- const row=el('div','','row');row.append(a,b,c,d,go);ed.append(row)
+ const row=el('div','','row');row.append(f,a,b,c,d,go);ed.append(row)
 }
 let ready=false,wait;
 const idb=(mode,fn)=>new Promise((ok,no)=>{const o=indexedDB.open('studio',1);o.onupgradeneeded=()=>o.result.createObjectStore('a');o.onerror=no;o.onsuccess=()=>{const db=o.result,tx=db.transaction('a',mode),q=fn(tx.objectStore('a'));tx.oncomplete=()=>{db.close();ok(q.result)};tx.onerror=tx.onabort=()=>{db.close();no(tx.error)}}});
@@ -191,8 +204,8 @@ function render(){keep();
  list.forEach((t,i)=>{
   const row=el('div','','track');row.style.setProperty('--c',t.c);const lane=el('div','','lane',()=>{sel=i;render()});
   t.on.forEach(k=>{const[a,b]=k.split('-'),m=el('i');m.style.cssText=`left:${b/N*100}%;top:${a*(t.type=='drum'?9:4)+2}px;background:${t.c}`;lane.append(m)});
-  if(t.buf&&t.type!='samp'){const v=el('canvas'),g=(v.width=600,v.height=40,v.getContext('2d')),x=t.buf.getChannelData(0),span=N*dur()*t.buf.sampleRate;g.fillStyle=t.c;for(let p=0;p<600;p+=3){const a=p/600*span|0;if(a>=x.length)break;let m=0;for(let j=a;j<a+span/200;j+=40)m=Math.max(m,Math.abs(x[j]||0));const h=Math.max(1,Math.min(1,m*1.5)*36);g.fillRect(p,20-h/2,2,h)}lane.append(v)}
-  lane.append(el('div','','head'));
+  if(t.buf&&t.type!='samp'){const v=el('canvas'),g=(v.width=600,v.height=40,v.getContext('2d')),x=t.buf.getChannelData(0),span=N*dur()*songLoops()*t.buf.sampleRate;g.fillStyle=t.c;for(let p=0;p<600;p+=3){const a=p/600*span|0;if(a>=x.length)break;let m=0;for(let j=a;j<a+span/200;j+=40)m=Math.max(m,Math.abs(x[j]||0));const h=Math.max(1,Math.min(1,m*1.5)*36);g.fillRect(p,20-h/2,2,h)}lane.append(v)}
+  const hd=el('div','','head');if(t.type=='audio')hd.dataset.long=1;lane.append(hd);
   const mu=el('button','M',t.mute?'on':'',()=>{t.mute=!t.mute;save();render()});mu.title='Tắt tiếng';
   row.append(el('button',t.name,i==sel?'on':'',()=>{sel=i;render()}),mu,lane);box.append(row)
  });
@@ -253,9 +266,9 @@ $('clr').onclick=()=>{
 };
 const dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}};
 $('exp').onclick=async()=>{
- say('Đang trộn bài...');const sr=44100,loops=4,len=N*dur()*loops;
+ say('Đang trộn bài...');const sr=44100,loops=songLoops()>1?songLoops():4,len=N*dur()*loops;
  const c=new OfflineAudioContext(2,Math.ceil((len+1.5)*sr),sr),r=rig(c);
- for(let i=0;i<N*loops;i++)at(r,i%N,i*dur());
+ for(let i=0;i<N*loops;i++)at(r,i%N,i*dur(),(i/N|0)%songLoops());
  const b=await c.startRendering(),n=b.length,v=new DataView(new ArrayBuffer(44+n*4));
  const str=(o,s)=>[...s].forEach((ch,i)=>v.setUint8(o+i,ch.charCodeAt(0)));
  str(0,'RIFF');v.setUint32(4,36+n*4,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);
@@ -264,14 +277,14 @@ $('exp').onclick=async()=>{
  try{await dl.save({filename:'bai-nhac.wav',data:new Blob([v.buffer],{type:'audio/wav'})});say('Đã xuất bài nhạc.')}catch(e){say('Chưa lưu được file. Bấm Xuất WAV để thử lại.')}
 };
 projUI();readAudio();
+document.querySelector('.lcd h1').textContent='Phòng thu mini v'+VER;
 render();
-const mine=Date.parse(document.lastModified);
 let checking=false;
 async function checkUpdate(){
  if(checking||!ready||playing||(mr&&mr.state=='recording'))return;checking=true;
- try{const r=await fetch(location.pathname,{method:'HEAD',cache:'no-store'}),t=Date.parse(r.headers.get('last-modified'));
-  const v=String(t),used=new URLSearchParams(location.search).get('v');
-  if(r.ok&&t>mine+2000&&used!==v&&!playing&&!(mr&&mr.state=='recording')){say('Có bản mới, đang cập nhật...');clearTimeout(wait);await put();location.replace(location.pathname+'?v='+v)}}
+ try{const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'}),m=r.ok&&(await r.text()).match(/const VER='([\d.]+)'/);
+  const used=new URLSearchParams(location.search).get('v');
+  if(m&&m[1]!==VER&&m[1]!==used&&!playing&&!(mr&&mr.state=='recording')){say('Có bản '+m[1]+', đang cập nhật...');clearTimeout(wait);await put();location.replace(location.pathname+'?v='+m[1])}}
  catch(e){}
  checking=false
 }
