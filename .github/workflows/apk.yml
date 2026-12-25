@@ -13,7 +13,7 @@ jobs:
           mkdir -p app/www && cp index.html app/www/ && cd app
           npm init -y
           npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          echo '{"appId":"com.phongthu.mini","appName":"Phong thu mini","webDir":"www","server":{"url":"https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"}}' > capacitor.config.json
+          echo '{"appId":"com.phongthu.mini","appName":"Phong thu mini","webDir":"www"}' > capacitor.config.json
           npx cap add android
           sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/><application#' android/app/src/main/AndroidManifest.xml
           cd android && ./gradlew assembleDebug
